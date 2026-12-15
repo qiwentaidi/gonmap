@@ -13,13 +13,9 @@ ports 443,80,8443,8080
 
 match jsonrpc m|^{"jsonrpc":"([\d.]+)".*"height":(\d+),"seed_hash".*|s v/$1/ p/ETH/ i/height:$2/
 match jsonrpc m|^{"jsonrpc":"([\d.]+)".*|s v/$1/
-# 标准RMI registry响应
-match java-rmi m|^\x4e\x00\x09\x31\x32\x37\x2e\x30\x2e\x30\x2e\x31\x00\x00| p/Java RMI Registry/ i/Standard RMI service/
-# 都低规则
-match java-rmi m|^\x4e| p/Java RMI Registry/
 ##############################NEXT PROBE##############################
 Probe TCP JDWP q|JDWP-Handshake|
-rarity 8
+rarity 7
 ports 5005,8453,8000,9418,5550,636,5566
 totalwaitms 6000
 tcpwrappedms 3000

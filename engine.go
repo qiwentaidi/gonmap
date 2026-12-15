@@ -18,6 +18,9 @@ type Nmap struct {
 	portProbeMap map[int][]string
 	probeNameMap map[string]*probe
 	probeSort    []string
+	// probeSortByRarity is probeSort ordered from lowest to highest rarity.
+	// Version-intensity probing uses a prefix of this slice.
+	probeSortByRarity []string
 
 	filter             int
 	defaultScanOptions ScanOptions
@@ -222,6 +225,28 @@ func (n *Nmap) sortOfRarity(list []string) []string {
 	}
 
 	return list
+}
+
+// probeNamesUpToRarity returns probes with rarity <= maxRarity, ordered from
+// the lowest rarity to the highest. The global filter is treated as an upper
+// bound so SetFilter/Options.Filter still limits how many probes are used.
+func (n *Nmap) probeNamesUpToRarity(maxRarity int) []string {
+	if maxRarity > n.filter {
+		maxRarity = n.filter
+	}
+	if maxRarity <= 0 {
+		return nil
+	}
+
+	end := 0
+	for _, probeName := range n.probeSortByRarity {
+		p := n.probeNameMap[probeName]
+		if p == nil || p.rarity > maxRarity {
+			break
+		}
+		end++
+	}
+	return n.probeSortByRarity[:end]
 }
 
 func min(a, b int) int {

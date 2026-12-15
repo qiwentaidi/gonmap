@@ -105,6 +105,9 @@ func (s *ScanSession) resolveProbeNames() []string {
 		probeNames = append(probeNames, s.filterProbeNames(s.engine.allProbeMap)...)
 		probeNames = append(probeNames, s.filterProbeNames(s.engine.portProbeMap[s.port])...)
 	}
+	if !s.options.DeepIdentify && s.options.VersionIntensity > 0 {
+		probeNames = append(probeNames, s.filterProbeNames(s.engine.probeNamesUpToRarity(s.options.VersionIntensity))...)
+	}
 	if s.options.Protocol != ScanProtocolUDP {
 		probeNames = append(probeNames, s.filterProbeNames(s.engine.sslProbeMap)...)
 	}

@@ -14921,6 +14921,10 @@ ports 706,999,1030,1035,1090,1098,1099,1100-1103,1129,1199,1234,1440,1981,2199,2
 match java-rmi m|^\x4e..[0-9a-f:.]+\0\0..$|s p/Java RMI/
 # GNU Classpath does reverse-lookup of hostname
 match java-rmi m|^\x4e..[\w._-]+\0\0..$|s p/GNU Classpath grmiregistry/
+# 标准RMI registry响应
+match java-rmi m|^\x4e\x00\x09\x31\x32\x37\x2e\x30\x2e\x30\x2e\x31\x00\x00| p/Java RMI Registry/ i/Standard RMI service/
+# 兜底规则：ProtocolAck 后跟任意非空主机名和端口，避免把任意以 'N' 开头的响应误判为 RMI
+match java-rmi m|^\x4e..[^\x00]+\0\0..$|s p/Java RMI Registry/
 
 # https://github.com/quine/GoProGTFO
 match gopro-json m|^\{"rval": -7, "param_size": 0 \}\0| p/GoPro or similar camera json service/ d/webcam/

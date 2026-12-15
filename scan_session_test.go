@@ -742,6 +742,205 @@ func TestResolveProbeNamesIncludesPostgreSQLProbesForKingbaseDefaultPort(t *test
 	}
 }
 
+func TestResolveProbeNamesIncludesJavaRMIOnUndocumentedPort(t *testing.T) {
+	engine := New()
+	session := newScanSession(engine, "127.0.0.1", 27080, engine.normalizeScanOptions(&ScanOptions{
+		Protocol: ScanProtocolTCP,
+	}))
+
+	probes := session.resolveProbeNames()
+	for _, probeName := range probes {
+		if probeName == "TCP_JavaRMI" {
+			return
+		}
+	}
+	t.Fatalf("expected TCP_JavaRMI probe for port 27080, got %#v", probes)
+}
+
+func TestResolveProbeNamesRespectsVersionIntensity(t *testing.T) {
+	engine := New()
+	hasProbe := func(probes []string, target string) bool {
+		for _, probeName := range probes {
+			if probeName == target {
+				return true
+			}
+		}
+		return false
+	}
+
+	session := func(intensity int) *ScanSession {
+		return newScanSession(engine, "127.0.0.1", 27080, engine.normalizeScanOptions(&ScanOptions{
+			Protocol:         ScanProtocolTCP,
+			VersionIntensity: intensity,
+		}))
+	}
+
+	if probes := session(0).resolveProbeNames(); hasProbe(probes, "TCP_JDWP") {
+		t.Fatalf("expected default probing to exclude the undeclared TCP_JDWP probe, got %#v", probes)
+	}
+	if probes := session(6).resolveProbeNames(); hasProbe(probes, "TCP_JDWP") {
+		t.Fatalf("expected intensity 6 to exclude rarity-7 TCP_JDWP, got %#v", probes)
+	}
+	if probes := session(7).resolveProbeNames(); !hasProbe(probes, "TCP_JDWP") {
+		t.Fatalf("expected intensity 7 to include rarity-7 TCP_JDWP, got %#v", probes)
+	}
+	if probes := session(7).resolveProbeNames(); hasProbe(probes, "TCP_Kafka") {
+		t.Fatalf("expected intensity 7 to exclude rarity-8 TCP_Kafka, got %#v", probes)
+	} else if !hasProbe(probes, "TCP_JavaRMI") || !hasProbe(probes, "TCP_JDWP") {
+		t.Fatalf("expected intensity 7 to include TCP_JavaRMI and TCP_JDWP, got %#v", probes)
+	}
+	if probes := session(8).resolveProbeNames(); !hasProbe(probes, "TCP_Kafka") {
+		t.Fatalf("expected intensity 8 to include TCP_Kafka, got %#v", probes)
+	}
+}
+
+func TestNormalizeScanOptionsClampsVersionIntensity(t *testing.T) {
+	engine := New()
+	options := engine.normalizeScanOptions(&ScanOptions{
+		VersionIntensity: 99,
+	})
+	if options.VersionIntensity != 9 {
+		t.Fatalf("expected version intensity to be clamped to 9, got %d", options.VersionIntensity)
+	}
+}
+
+func TestScanMatchesJDWPOnNonStandardPortWithVersionIntensity(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to listen: %v", err)
+	}
+	defer listener.Close()
+
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				_ = c.SetDeadline(time.Now().Add(100 * time.Millisecond))
+				buf := make([]byte, 64)
+				n, _ := c.Read(buf)
+				if string(buf[:n]) == "JDWP-Handshake" {
+					_, _ = c.Write([]byte("JDWP-Handshake"))
+				}
+			}(conn)
+		}
+	}()
+
+	port := listener.Addr().(*net.TCPAddr).Port
+	engine := New()
+
+	defaultStatus, defaultResp := engine.ScanWithOptions("127.0.0.1", port, &ScanOptions{
+		Timeout:  500 * time.Millisecond,
+		Protocol: ScanProtocolTCP,
+		ReadSize: 4096,
+	})
+	if defaultStatus == Matched && defaultResp != nil && defaultResp.FingerPrint != nil &&
+		defaultResp.FingerPrint.Service == "jdwp" {
+		t.Fatalf("expected default probing not to identify jdwp on port %d, got %#v", port, defaultResp)
+	}
+
+	for intensity := 7; intensity <= 9; intensity++ {
+		status, resp := engine.ScanWithOptions("127.0.0.1", port, &ScanOptions{
+			Timeout:          500 * time.Millisecond,
+			Protocol:         ScanProtocolTCP,
+			ReadSize:         4096,
+			VersionIntensity: intensity,
+		})
+		if status != Matched {
+			t.Fatalf("expected matched status with version intensity %d, got %v", intensity, status)
+		}
+		if resp == nil || resp.FingerPrint == nil {
+			t.Fatalf("expected fingerprint response with version intensity %d, got %#v", intensity, resp)
+		}
+		if service := resp.FingerPrint.Service; service != "jdwp" {
+			t.Fatalf("expected service jdwp with version intensity %d, got %q", intensity, service)
+		}
+		if probeName := resp.FingerPrint.ProbeName; probeName != "TCP_JDWP" {
+			t.Fatalf("expected probe TCP_JDWP with version intensity %d, got %q", intensity, probeName)
+		}
+	}
+}
+
+func TestJavaRMIMatchesBelongToJavaRMIProbe(t *testing.T) {
+	engine := New()
+	ack := []byte{0x4e, 0x00, 0x09}
+	ack = append(ack, []byte("127.0.0.1")...)
+	ack = append(ack, 0x00, 0x00, 0x04, 0x4b)
+	raw := engine.convResponse(string(ack))
+
+	jsonRPC := engine.probeNameMap["TCP_JSON_RPC"]
+	if jsonRPC == nil {
+		t.Fatal("expected TCP_JSON_RPC probe to exist")
+	}
+	if fp := jsonRPC.match(raw); fp.Service != "" {
+		t.Fatalf("expected TCP_JSON_RPC not to match an RMI response, got %q", fp.Service)
+	}
+
+	javaRMI := engine.probeNameMap["TCP_JavaRMI"]
+	if javaRMI == nil {
+		t.Fatal("expected TCP_JavaRMI probe to exist")
+	}
+	if fp := javaRMI.match(raw); fp.Service != "java-rmi" {
+		t.Fatalf("expected TCP_JavaRMI to match the RMI response, got %q", fp.Service)
+	}
+	if fp := javaRMI.match("Nmap response"); fp.Service != "" {
+		t.Fatalf("expected a response that only starts with 'N' not to match Java RMI, got %q", fp.Service)
+	}
+}
+
+func TestScanMatchesJavaRMIOnNonStandardPort(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to listen: %v", err)
+	}
+	defer listener.Close()
+
+	ack := []byte{0x4e, 0x00, 0x09}
+	ack = append(ack, []byte("127.0.0.1")...)
+	ack = append(ack, 0x00, 0x00, 0x04, 0x4b)
+
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				_ = c.SetDeadline(time.Now().Add(100 * time.Millisecond))
+				buf := make([]byte, 512)
+				n, _ := c.Read(buf)
+				if n >= 4 && string(buf[:4]) == "JRMI" {
+					_, _ = c.Write(ack)
+				}
+			}(conn)
+		}
+	}()
+
+	engine := New()
+	status, resp := engine.ScanWithOptions("127.0.0.1", listener.Addr().(*net.TCPAddr).Port, &ScanOptions{
+		Timeout:  500 * time.Millisecond,
+		Protocol: ScanProtocolTCP,
+		ReadSize: 4096,
+	})
+
+	if status != Matched {
+		t.Fatalf("expected matched status, got %v", status)
+	}
+	if resp == nil || resp.FingerPrint == nil {
+		t.Fatalf("expected fingerprint response, got %#v", resp)
+	}
+	if service := resp.FingerPrint.Service; service != "java-rmi" {
+		t.Fatalf("expected service java-rmi, got %q", service)
+	}
+	if probeName := resp.FingerPrint.ProbeName; probeName != "TCP_JavaRMI" {
+		t.Fatalf("expected probe TCP_JavaRMI, got %q", probeName)
+	}
+}
+
 func TestScanMatchesKingbaseStartupAuthWhileServerKeepsConnectionOpen(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

@@ -35,13 +35,17 @@ func initWithFilter(filter int) {
 
 		bypassAllProbePort: []int{161, 137, 139, 135, 389, 443, 548, 1433, 6379, 1883, 5432, 1521, 3389, 3388, 3389, 33890, 33900, 5236},
 		sslSecondProbeMap:  []string{"TCP_TerminalServerCookie", "TCP_TerminalServer"},
-		allProbeMap:        []string{"TCP_GetRequest", "TCP_NULL", "TCP_redis-server", "TCP_ms-sql-s"},
-		sslProbeMap:        []string{"TCP_TLSSessionReq", "TCP_SSLSessionReq", "TCP_SSLv23SessionReq"},
+		// JavaRMI is included in the default probes because RMI registries are
+		// commonly deployed on non-standard ports that are not listed in the
+		// probe's ports directive (for example 27080).
+		allProbeMap: []string{"TCP_GetRequest", "TCP_NULL", "TCP_redis-server", "TCP_ms-sql-s", "TCP_JavaRMI"},
+		sslProbeMap: []string{"TCP_TLSSessionReq", "TCP_SSLSessionReq", "TCP_SSLv23SessionReq"},
 	}
 	for i := 0; i <= 65535; i++ {
 		nmap.portProbeMap[i] = []string{}
 	}
 	nmap.loads(nmapServiceProbes + nmapCustomizeProbes)
+	nmap.probeSortByRarity = nmap.sortOfRarity(append([]string(nil), nmap.probeSort...))
 	//修复fallback
 	nmap.fixFallback()
 	//新增自定义指纹信息

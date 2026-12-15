@@ -1,6 +1,7 @@
 package lib
 
 import (
+	"net"
 	"testing"
 	"time"
 )
@@ -11,6 +12,7 @@ func TestSDKMergesDefaultScanOptions(t *testing.T) {
 		ReadSize:           2048,
 		DisableFingerprint: true,
 		Protocol:           ScanProtocolTCP,
+		VersionIntensity:   DefaultVersionIntensity,
 	})
 
 	if sdk.defaultScanOptions.Timeout != 5*time.Second {
@@ -24,6 +26,9 @@ func TestSDKMergesDefaultScanOptions(t *testing.T) {
 	}
 	if !sdk.defaultScanOptions.DisableFingerprint {
 		t.Fatal("expected disable fingerprint to be enabled")
+	}
+	if sdk.defaultScanOptions.VersionIntensity != DefaultVersionIntensity {
+		t.Fatalf("expected default version intensity %d, got %d", DefaultVersionIntensity, sdk.defaultScanOptions.VersionIntensity)
 	}
 }
 
@@ -54,5 +59,72 @@ func TestSDKScanOptionsOverrideDefaults(t *testing.T) {
 	}
 	if merged.Protocol != ScanProtocolTCP {
 		t.Fatalf("expected protocol to stay tcp, got %q", merged.Protocol)
+	}
+}
+
+func TestSDKVersionIntensityAppliesToScan(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to listen: %v", err)
+	}
+	defer listener.Close()
+
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				_ = c.SetDeadline(time.Now().Add(100 * time.Millisecond))
+				buf := make([]byte, 64)
+				n, _ := c.Read(buf)
+				if string(buf[:n]) == "JDWP-Handshake" {
+					_, _ = c.Write([]byte("JDWP-Handshake"))
+				}
+			}(conn)
+		}
+	}()
+
+	port := listener.Addr().(*net.TCPAddr).Port
+
+	defaultSDK := New(nil)
+	status, resp := defaultSDK.Scan("127.0.0.1", port, &ScanOptions{
+		Timeout:  500 * time.Millisecond,
+		Protocol: ScanProtocolTCP,
+	})
+	if status == Matched && resp != nil && resp.FingerPrint != nil && resp.FingerPrint.Service == "jdwp" {
+		t.Fatalf("expected SDK default VersionIntensity to leave jdwp undiscovered on port %d, got %#v", port, resp)
+	}
+
+	sdkDefault := New(&Options{
+		Timeout:          500 * time.Millisecond,
+		Protocol:         ScanProtocolTCP,
+		VersionIntensity: DefaultVersionIntensity,
+	})
+	status, resp = sdkDefault.Scan("127.0.0.1", port, nil)
+	assertJdwpResult(t, status, resp, "SDK default version intensity")
+
+	perCall := New(&Options{
+		Timeout:  500 * time.Millisecond,
+		Protocol: ScanProtocolTCP,
+	})
+	status, resp = perCall.Scan("127.0.0.1", port, &ScanOptions{
+		VersionIntensity: DefaultVersionIntensity,
+	})
+	assertJdwpResult(t, status, resp, "per-call version intensity")
+}
+
+func assertJdwpResult(t *testing.T, status Status, resp *Response, context string) {
+	t.Helper()
+	if status != Matched {
+		t.Fatalf("expected matched status from %s, got %v", context, status)
+	}
+	if resp == nil || resp.FingerPrint == nil {
+		t.Fatalf("expected fingerprint response from %s, got %#v", context, resp)
+	}
+	if resp.FingerPrint.Service != "jdwp" {
+		t.Fatalf("expected jdwp service from %s, got %q", context, resp.FingerPrint.Service)
 	}
 }

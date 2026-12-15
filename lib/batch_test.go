@@ -2,6 +2,7 @@ package lib
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"testing"
@@ -161,9 +162,17 @@ func TestScanHostPortsRespectsSDKFilter(t *testing.T) {
 		gonmap.SetFilter(9)
 	})
 
-	listener, err := net.Listen("tcp", "127.0.0.1:5005")
+	// Kafka is a rarity-8 probe on port 9092. It is intentionally not one of
+	// the default probes, so a low Filter should not identify it while a
+	// Filter of 9 should.
+	payload, err := hex.DecodeString("000167200000000000000003000000020008352e302e302e363400002384ffff000000030008352e302e302e363500002384ffff000000010008352e302e302e363300002384ffff000000030000027b00000009776c616e5f61703336000000000300000000000000000001000000010000000100000001000000010000000000020000000300000001000000030000000100000003000000000001000000020000000100000002000000010000000200000018776c616e5f6576656e747265706f72745f786d79646174610000000003000000000000000000020000000100000002000000010000000200000000000200000001000000010000000100000001000000")
 	if err != nil {
-		t.Skipf("failed to reserve jdwp test port 5005: %v", err)
+		t.Fatalf("failed to decode kafka payload: %v", err)
+	}
+
+	listener, err := net.Listen("tcp", "127.0.0.1:9092")
+	if err != nil {
+		t.Skipf("failed to reserve kafka test port 9092: %v", err)
 	}
 	defer listener.Close()
 
@@ -175,12 +184,10 @@ func TestScanHostPortsRespectsSDKFilter(t *testing.T) {
 			}
 			go func(c net.Conn) {
 				defer c.Close()
-				_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+				_ = c.SetDeadline(time.Now().Add(200 * time.Millisecond))
 				buf := make([]byte, 1024)
-				n, _ := c.Read(buf)
-				if string(buf[:n]) == "JDWP-Handshake" {
-					_, _ = c.Write([]byte("JDWP-Handshake"))
-				}
+				_, _ = c.Read(buf)
+				_, _ = c.Write(payload)
 			}(conn)
 		}
 	}()
@@ -208,14 +215,14 @@ func TestScanHostPortsRespectsSDKFilter(t *testing.T) {
 		Protocol: ScanProtocolTCP,
 	})
 
-	lowFilterResult := lowFilterSDK.ScanHostPorts("127.0.0.1", []int{5005}, options)
-	highFilterResult := highFilterSDK.ScanHostPorts("127.0.0.1", []int{5005}, options)
+	lowFilterResult := lowFilterSDK.ScanHostPorts("127.0.0.1", []int{9092}, options)
+	highFilterResult := highFilterSDK.ScanHostPorts("127.0.0.1", []int{9092}, options)
 
-	if len(lowFilterResult.OpenPorts) != 1 || lowFilterResult.OpenPorts[0] != 5005 {
-		t.Fatalf("expected low-filter scan to discover port 5005, got %#v", lowFilterResult.OpenPorts)
+	if len(lowFilterResult.OpenPorts) != 1 || lowFilterResult.OpenPorts[0] != 9092 {
+		t.Fatalf("expected low-filter scan to discover port 9092, got %#v", lowFilterResult.OpenPorts)
 	}
-	if len(highFilterResult.OpenPorts) != 1 || highFilterResult.OpenPorts[0] != 5005 {
-		t.Fatalf("expected high-filter scan to discover port 5005, got %#v", highFilterResult.OpenPorts)
+	if len(highFilterResult.OpenPorts) != 1 || highFilterResult.OpenPorts[0] != 9092 {
+		t.Fatalf("expected high-filter scan to discover port 9092, got %#v", highFilterResult.OpenPorts)
 	}
 	if len(lowFilterResult.Results) != 1 || len(highFilterResult.Results) != 1 {
 		t.Fatalf("expected both scans to have one fingerprint result, low=%#v high=%#v", lowFilterResult.Results, highFilterResult.Results)
@@ -224,18 +231,18 @@ func TestScanHostPortsRespectsSDKFilter(t *testing.T) {
 	if lowFilterResult.Results[0].Status == Matched &&
 		lowFilterResult.Results[0].Response != nil &&
 		lowFilterResult.Results[0].Response.FingerPrint != nil &&
-		lowFilterResult.Results[0].Response.FingerPrint.Service == "jdwp" {
-		t.Fatalf("expected low filter to exclude the rarity-8 jdwp probe, got %#v", lowFilterResult.Results[0])
+		lowFilterResult.Results[0].Response.FingerPrint.Service == "kafka" {
+		t.Fatalf("expected low filter to exclude the rarity-8 kafka probe, got %#v", lowFilterResult.Results[0])
 	}
 
 	if highFilterResult.Results[0].Status != Matched {
-		t.Fatalf("expected high filter to match jdwp, got %#v", highFilterResult.Results[0])
+		t.Fatalf("expected high filter to match kafka, got %#v", highFilterResult.Results[0])
 	}
 	if highFilterResult.Results[0].Response == nil || highFilterResult.Results[0].Response.FingerPrint == nil {
 		t.Fatalf("expected high filter to return fingerprint response, got %#v", highFilterResult.Results[0].Response)
 	}
-	if service := highFilterResult.Results[0].Response.FingerPrint.Service; service != "jdwp" {
-		t.Fatalf("expected jdwp service with high filter, got %q", service)
+	if service := highFilterResult.Results[0].Response.FingerPrint.Service; service != "kafka" {
+		t.Fatalf("expected kafka service with high filter, got %q", service)
 	}
 }
 

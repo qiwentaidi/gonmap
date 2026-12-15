@@ -32,6 +32,9 @@ const (
 	ScanProtocolUDP  = gonmap.ScanProtocolUDP
 )
 
+// DefaultVersionIntensity is the nmap -sV default probe intensity.
+const DefaultVersionIntensity = gonmap.DefaultVersionIntensity
+
 const (
 	PortDiscoveryModeConnect = gonmap.PortDiscoveryModeConnect
 	PortDiscoveryModeSYN     = gonmap.PortDiscoveryModeSYN
@@ -50,6 +53,10 @@ type Options struct {
 	Filter int
 	// DeepIdentify 表示是否启用更深度的探针识别流程。
 	DeepIdentify bool
+	// VersionIntensity 启用类似 nmap -sV 的版本探测强度：在端口定向探针之外，
+	// 额外尝试 rarity <= VersionIntensity 的探针。0 表示保持默认快速策略，
+	// 7 对齐 nmap -sV 默认强度，9 在 Filter=9 时等价于尝试全部探针。
+	VersionIntensity int
 	// DisableFingerprint 表示只判断端口是否开放，不做协议识别。
 	DisableFingerprint bool
 	// Timeout 是单个端口扫描的默认超时时间。
@@ -84,6 +91,7 @@ func New(options *Options) *SDK {
 			ProxyURL:           options.ProxyURL,
 			ReadSize:           options.ReadSize,
 			DeepIdentify:       options.DeepIdentify,
+			VersionIntensity:   options.VersionIntensity,
 			DisableFingerprint: options.DisableFingerprint,
 			Protocol:           options.Protocol,
 		}
@@ -113,6 +121,9 @@ func (s *SDK) ScanWithContext(ctx context.Context, host string, port int, option
 		}
 		if options.DeepIdentify {
 			merged.DeepIdentify = true
+		}
+		if options.VersionIntensity > 0 {
+			merged.VersionIntensity = options.VersionIntensity
 		}
 		if options.DisableFingerprint {
 			merged.DisableFingerprint = true

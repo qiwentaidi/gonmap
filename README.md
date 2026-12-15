@@ -111,6 +111,9 @@ status, resp := sdk.Scan("114.132.250.138", 80, &lib.ScanOptions{
   控制探针稀有度上限。值越小越偏快速扫描，值越大越偏完整识别。
 - `DeepIdentify`
   是否启用更深度的探针识别流程。
+- `VersionIntensity`
+  类似 nmap `-sV` 的版本探测强度：在端口定向探针之外，额外尝试 `rarity <= VersionIntensity` 的探针。
+  `0` 表示保持默认快速策略，`7` 对齐 nmap `-sV` 默认强度，`9` 在 `Filter=9` 时等价于尝试全部探针。
 - `Timeout`
   单个端口扫描的默认超时时间。
 - `ProxyURL`
@@ -126,6 +129,7 @@ status, resp := sdk.Scan("114.132.250.138", 80, &lib.ScanOptions{
 - `ProxyURL`
 - `ReadSize`
 - `DeepIdentify`
+- `VersionIntensity`
 - `DisableFingerprint`
 - `Protocol`
 
@@ -482,6 +486,17 @@ sdk := lib.New(&lib.Options{
 	DeepIdentify: true,
 	Timeout:      5 * time.Second,
 })
+```
+
+如果希望以 nmap `-sV` 的方式对未声明端口补发更多探针，但又不开启全量探针，可以使用：
+
+```go
+sdk := lib.New(&lib.Options{
+	VersionIntensity: lib.DefaultVersionIntensity, // 7，对齐 nmap -sV 默认强度
+	Timeout:          5 * time.Second,
+})
+
+status, resp := sdk.Scan("127.0.0.1", 27080, nil)
 ```
 
 ### 4. 代理扫描
